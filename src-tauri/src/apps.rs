@@ -333,9 +333,11 @@ impl Computer {
                     .is_ok_and(|entries| entries.iter().any(|(_, entry)| is_any_of_ours(entry)))
         });
         let text = fs::read_to_string(&file).ok();
-        if used && text.is_none() {
-            write_private(&file, SKILL.as_bytes())?;
-        } else if !used && text.is_some_and(|text| text == SKILL) {
+        let ours = text.as_deref().is_none_or(is_our_skill);
+        let current = skill_text(SKILL);
+        if used && ours && text.as_ref() != Some(&current) {
+            write_private(&file, current.as_bytes())?;
+        } else if !used && ours && text.is_some() {
             let _ = fs::remove_file(&file);
             let _ = file.parent().map(fs::remove_dir);
         }
@@ -584,6 +586,34 @@ fn is_ours(entry: &Value, browser_id: &str) -> bool {
         Value::Object(object) => object.values().any(|value| is_ours(value, browser_id)),
         _ => false,
     }
+}
+
+/// Ends the comment of the skill, before which the hash of the text goes.
+const SKILL_COMMENT: &str = " -->\n";
+
+fn hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The skill as it is written, with the hash of its own text.
+fn skill_text(text: &str) -> String {
+    let marked = format!(" sha256:{}{SKILL_COMMENT}", hex(text));
+    text.replacen(SKILL_COMMENT, &marked, 1)
+}
+
+/// Whether the Manager wrote this text, in this version or an earlier one, and nobody has changed it since.
+fn is_our_skill(text: &str) -> bool {
+    let Some((before, rest)) = text.split_once(" sha256:") else {
+        return false;
+    };
+    let Some((hash, after)) = rest.split_once(SKILL_COMMENT) else {
+        return false;
+    };
+    hash == hex(&format!("{before}{SKILL_COMMENT}{after}"))
 }
 
 /// Whether an entry starts the connect mode of the Manager, for any browser.
@@ -1364,9 +1394,16 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": "ask", "method": "tools/call", "params": ask })
         )
         .unwrap();
-        while crate::ask::waiting(&data).is_empty() {
+        let log = || fs::read_to_string(data.join(crate::connect::MANAGER_LOG)).unwrap_or_default();
+        let asked = std::time::Instant::now();
+        while crate::ask::manager_lock(&data).is_some() {
+            if asked.elapsed() > std::time::Duration::from_secs(40) {
+                // The reply says why the Manager did not start.
+                panic!("{:?}\n{}", output.next(), log());
+            }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+        // Time to show the question.
         std::thread::sleep(std::time::Duration::from_secs(10));
         // A person checks in this picture that the question can be seen.
         if let Some(shots) = std::env::var_os("TABKOALA_SHOTS") {
@@ -1376,9 +1413,11 @@ mod tests {
         println!("front while the agent waits: {}", front());
         #[cfg(target_os = "macos")]
         assert!(front().to_lowercase().contains("chrome"));
+        println!("the Manager printed: {}", log());
         assert!(
             crate::ask::manager_lock(&data).is_none(),
-            "no Manager started"
+            "the Manager ended: {}",
+            log()
         );
         crate::ask::answer(&data, &crate::ask::waiting(&data)[0].id, true).unwrap();
         let reply = output.next().expect("the server ended").unwrap();
@@ -1399,6 +1438,15 @@ mod tests {
         notepad.kill().unwrap();
         #[cfg(windows)]
         notepad.wait().unwrap();
+    }
+
+    #[test]
+    fn knows_its_own_skill_from_an_earlier_version() {
+        let earlier = skill_text("<!-- ours -->\nOld words.\n");
+        assert!(is_our_skill(&earlier));
+        assert!(is_our_skill(&skill_text(SKILL)));
+        assert!(!is_our_skill(&earlier.replace("Old", "My")));
+        assert!(!is_our_skill(SKILL));
     }
 
     #[test]

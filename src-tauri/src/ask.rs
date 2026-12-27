@@ -147,6 +147,17 @@ pub fn manager_lock(folder: &Path) -> Option<fs::File> {
     Some(file)
 }
 
+/// For the Manager itself. Connect mode may be looking at the lock at this moment, so it tries for a while.
+pub fn keep_manager_lock(folder: &Path) -> Option<fs::File> {
+    for _ in 0..20 {
+        if let Some(file) = manager_lock(folder) {
+            return Some(file);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

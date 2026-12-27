@@ -353,6 +353,7 @@ fn watch_questions(app: AppHandle) {
                     let _ = window.destroy();
                 }
                 if !app.state::<Opened>().0.load(Ordering::SeqCst) {
+                    eprintln!("No question is left, so it ends.");
                     app.exit(0);
                 }
             }
@@ -399,7 +400,10 @@ fn main() {
                 app.state::<Opened>().0.store(true, Ordering::SeqCst);
             }
             // Kept until the Manager ends.
-            app.manage(ask::manager_lock(&folder));
+            app.manage(ask::keep_manager_lock(&folder));
+            if asked.is_some() {
+                eprintln!("Started to show a question.");
+            }
             proof::prune_all(&folder);
             let manager = Manager::new(folder, browser.map(Into::into));
             // If this fails, connecting an AI app says so.

@@ -18,6 +18,10 @@ const ASK: &str = "ask_user";
 const FINISH: &str = "finish_task";
 /// Shorter than the time AI apps give a tool.
 const PATIENCE: Duration = Duration::from_secs(45);
+/// How long the Manager may take to start. It is part of the patience.
+const MANAGER_START: Duration = Duration::from_secs(30);
+/// What the Manager that connect mode starts prints, in the data folder.
+pub const MANAGER_LOG: &str = "manager.log";
 const BUSY: &str = "The person at this computer is using this browser. Wait, then try again.";
 
 /// Work for a tool of our own. It runs beside the other messages and returns the reply.
@@ -217,9 +221,12 @@ fn ask_person(manager: &Manager, id: &str, reason: &str) -> Result<String, Strin
     }
     manager.ensure_started(id)?;
     manager.ensure_page(id)?;
+    let start = Instant::now();
     let request = ask::put(manager.folder(), id, &reason)?;
-    open_manager(manager.folder())?;
-    Ok(wait_for_answer(manager.folder(), &request.id, PATIENCE).into())
+    // Without the Manager nobody sees the question, and it would only block the browser.
+    open_manager(manager.folder()).inspect_err(|_| ask::remove(manager.folder(), &request.id))?;
+    let patience = PATIENCE.saturating_sub(start.elapsed());
+    Ok(wait_for_answer(manager.folder(), &request.id, patience).into())
 }
 
 fn wait_for_answer(folder: &Path, id: &str, patience: Duration) -> &'static str {
@@ -246,28 +253,51 @@ fn wait_for_answer(folder: &Path, id: &str, patience: Duration) -> &'static str 
     }
 }
 
-/// Starts the Manager, which shows the request, if it is not running.
+/// Starts the Manager, which shows the request, if it is not running. Returns when it runs.
 fn open_manager(folder: &Path) -> Result<(), String> {
     if ask::manager_lock(folder).is_none() {
         return Ok(());
     }
-    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let log = folder.join(MANAGER_LOG);
+    let failed =
+        |why: String| format!("TabKoala Manager could not start, so nobody was asked: {why}");
+    let program = std::env::current_exe().map_err(|error| failed(error.to_string()))?;
+    let errors = std::fs::File::create(&log).map_err(|error| failed(error.to_string()))?;
     let mut command = Command::new(program);
     command
         .arg("--asked")
         .arg(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(errors);
     #[cfg(target_os = "linux")]
     crate::browsers::add_session(&mut command, folder);
     // An AI app that ends its own group of processes must not take the Manager along.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    command
-        .spawn()
-        .map(drop)
-        .map_err(|error| format!("TabKoala Manager could not start: {error}"))
+    let child = command.spawn().map_err(|error| failed(error.to_string()))?;
+    started(folder, child, MANAGER_START).map_err(|why| {
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        let said: Vec<_> = said.trim().lines().rev().take(5).collect();
+        let said = said.into_iter().rev().collect::<Vec<_>>().join(" / ");
+        failed(format!("{why}. It printed: {said}"))
+    })
+}
+
+/// Waits until the Manager holds its lock.
+fn started(folder: &Path, mut child: Child, limit: Duration) -> Result<(), String> {
+    let end = Instant::now() + limit;
+    while ask::manager_lock(folder).is_some() {
+        match child.try_wait() {
+            Ok(Some(status)) => return Err(format!("it ended at once ({status})")),
+            Err(error) => return Err(error.to_string()),
+            Ok(None) if Instant::now() >= end => {
+                return Err(format!("it was not ready after {} s", limit.as_secs()));
+            }
+            Ok(None) => sleep(Duration::from_millis(200)),
+        }
+    }
+    Ok(())
 }
 
 /// Adds our own tool to the list of the server.
@@ -385,6 +415,15 @@ mod tests {
         ask::answer(&folder.0, &id, true).unwrap();
         assert!(wait().starts_with("The person says it is done"));
         assert!(wait().starts_with("Nobody answered"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_when_the_manager_ends_instead_of_starting() {
+        let folder = Folder::new();
+        let child = Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
+        let problem = started(&folder.0, child, Duration::from_secs(20)).unwrap_err();
+        assert!(problem.contains("ended at once"), "{problem}");
     }
 
     #[test]

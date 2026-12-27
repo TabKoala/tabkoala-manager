@@ -1457,30 +1457,60 @@ pub mod tests {
         let _alone = one_browser_test();
         let folder = Folder::new();
         let program = std::env::var_os("TABKOALA_BROWSER_PATH").expect("set TABKOALA_BROWSER_PATH");
-        let manager = Manager::new(folder.0.clone(), Some(program.into()));
-        let seen: Vec<String> = ["", "#c0392b"]
-            .into_iter()
-            .map(|color| {
-                let settings = Settings {
-                    color: color.into(),
-                    ..named("Colour")
-                };
-                let id = manager.save(None, settings).unwrap();
-                manager.start(&id).unwrap();
-                manager.ensure_page(&id).unwrap();
-                sleep(Duration::from_secs(3));
-                let port = manager.ready_port(&id).unwrap();
-                let page = first_page(port).unwrap().unwrap().id;
-                let address = format!("ws://127.0.0.1:{port}/devtools/page/{page}");
+        let mut manager = Manager::new(folder.0.clone(), Some(program.into()));
+        let shots = std::env::var_os("TABKOALA_SHOTS").map(PathBuf::from);
+        let mut seen = Vec::new();
+        let mut problems = Vec::new();
+        // Without a colour first, and each way a window is opened, so that a failure names the one that matters.
+        for (number, (color, quiet)) in [
+            ("", false),
+            ("#c0392b", false),
+            ("", true),
+            ("#c0392b", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let case = format!("colour {color:?}, quiet {quiet}");
+            manager.quiet = quiet;
+            let settings = Settings {
+                color: color.into(),
+                ..named("Colour")
+            };
+            let id = manager.save(None, settings).unwrap();
+            let begin = Instant::now();
+            manager.start(&id).unwrap();
+            println!("{case}: started after {:?}", begin.elapsed());
+            if let Err(problem) = manager.ensure_page(&id) {
+                sleep(Duration::from_secs(10));
+                let again = manager.ensure_page(&id);
+                problems.push(format!(
+                    "{case}: {problem} After {:?}: {again:?}",
+                    begin.elapsed()
+                ));
+            }
+            println!("{case}: a page after {:?}", begin.elapsed());
+            sleep(Duration::from_secs(3));
+            if let Some(shots) = &shots {
+                capture_screen(&shots.join(format!("colour-{number}.png")));
+            }
+            let port = manager.ready_port(&id).unwrap();
+            if let Ok(Some(page)) = first_page(port) {
+                let address = format!("ws://127.0.0.1:{port}/devtools/page/{}", page.id);
                 let mut socket = socket(port, &address).unwrap();
+                socket.get_ref().set_read_timeout(Some(STOP_LIMIT)).unwrap();
                 let params = json!({ "expression": LOOK, "returnByValue": true });
                 let reply = ask(&mut socket, "Runtime.evaluate", params).unwrap();
-                manager.stop(&id).unwrap();
-                reply["result"]["value"].as_str().unwrap().to_string()
-            })
-            .collect();
+                seen.push(reply["result"]["value"].as_str().unwrap().to_string());
+            }
+            manager.stop(&id).unwrap();
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
         println!("{}", seen[0]);
-        assert_eq!(seen[0], seen[1], "a page can tell the colour");
+        assert!(
+            seen.iter().all(|one| *one == seen[0]),
+            "a page can tell the colour: {seen:#?}"
+        );
     }
 
     #[test]
