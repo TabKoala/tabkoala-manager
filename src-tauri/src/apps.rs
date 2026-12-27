@@ -1,5 +1,7 @@
 //! The AI apps on this computer and our one entry in their settings.
 
+mod harness;
+
 use crate::browsers::write_private;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -19,9 +21,23 @@ pub enum App {
     ClaudeDesktop,
     Codex,
     Cursor,
+    #[serde(rename = "workbuddy")]
+    WorkBuddy,
+    #[serde(rename = "deepseek-harness")]
+    DeepSeekHarness,
 }
 
-const APPS: [App; 4] = [App::ClaudeCode, App::ClaudeDesktop, App::Codex, App::Cursor];
+const APPS: [App; 6] = [
+    App::ClaudeCode,
+    App::ClaudeDesktop,
+    App::Codex,
+    App::Cursor,
+    App::WorkBuddy,
+    App::DeepSeekHarness,
+];
+
+/// Tells an agent how to work in these browsers. It goes where an app looks for skills.
+const SKILL: &str = include_str!("../../skill/SKILL.md");
 
 #[derive(Serialize)]
 pub struct AppState {
@@ -126,6 +142,7 @@ impl Computer {
             "CODEX_HOME",
             "APPDATA",
             "XDG_CONFIG_HOME",
+            "WORKBUDDY_CONFIG_DIR",
         ]
         .into_iter()
         .filter_map(|name| {
@@ -265,14 +282,71 @@ impl Computer {
                 .unwrap_or_else(|| self.home.join(".codex"))
                 .join("config.toml"),
             App::Cursor => self.home.join(".cursor/mcp.json"),
+            App::WorkBuddy => self.workbuddy().join("mcp.json"),
+            App::DeepSeekHarness => {
+                let file = |profile: &str| {
+                    let profiles = self.home.join(".dsh/profiles");
+                    profiles.join(profile).join("cordis.patch.yml")
+                };
+                let web = file("web");
+                // The desktop app comes first. Without it, the profile of the web interface.
+                if !file("desktop").parent().is_some_and(Path::is_dir) && web.is_file() {
+                    web
+                } else {
+                    file("desktop")
+                }
+            }
         }
+    }
+
+    fn workbuddy(&self) -> PathBuf {
+        self.var("WORKBUDDY_CONFIG_DIR")
+            .cloned()
+            .unwrap_or_else(|| self.home.join(".workbuddy"))
+    }
+
+    /// Where the skill goes for an app. None if the app has no skills that we know of.
+    fn skill_file(&self, app: App) -> Option<PathBuf> {
+        let skills = match app {
+            App::ClaudeCode => self
+                .var("CLAUDE_CONFIG_DIR")
+                .cloned()
+                .unwrap_or_else(|| self.home.join(".claude")),
+            App::Codex | App::DeepSeekHarness => self.home.join(".agents"),
+            App::WorkBuddy => self.workbuddy(),
+            App::ClaudeDesktop | App::Cursor => return None,
+        };
+        Some(skills.join("skills/tabkoala-browser/SKILL.md"))
+    }
+
+    /// Writes the skill, or deletes it when the last app that reads it is disconnected. A file that the person changed
+    /// is theirs.
+    fn keep_skill(&self, app: App) -> Result<(), String> {
+        let Some(file) = self.skill_file(app) else {
+            return Ok(());
+        };
+        let used = APPS.into_iter().any(|other| {
+            self.skill_file(other).as_ref() == Some(&file)
+                && self.found(other)
+                && self
+                    .entries(other)
+                    .is_ok_and(|entries| entries.iter().any(|(_, entry)| is_any_of_ours(entry)))
+        });
+        let text = fs::read_to_string(&file).ok();
+        if used && text.is_none() {
+            write_private(&file, SKILL.as_bytes())?;
+        } else if !used && text.is_some_and(|text| text == SKILL) {
+            let _ = fs::remove_file(&file);
+            let _ = file.parent().map(fs::remove_dir);
+        }
+        Ok(())
     }
 
     fn found(&self, app: App) -> bool {
         match app {
             App::ClaudeCode => self.find("claude").is_some(),
             App::Codex => self.find("codex").is_some(),
-            App::ClaudeDesktop | App::Cursor => {
+            App::ClaudeDesktop | App::Cursor | App::WorkBuddy | App::DeepSeekHarness => {
                 self.settings_file(app).parent().is_some_and(Path::is_dir)
             }
         }
@@ -289,6 +363,9 @@ impl Computer {
                 .into_iter()
                 .filter_map(|entry| Some((entry["name"].as_str()?.to_string(), entry)))
                 .collect());
+        }
+        if app == App::DeepSeekHarness {
+            return harness::entries(&self.settings_file(app));
         }
         let settings = read_settings(&self.settings_file(app))?;
         Ok(settings
@@ -319,6 +396,8 @@ impl Computer {
                 App::ClaudeDesktop => "Claude Desktop",
                 App::Codex => "Codex",
                 App::Cursor => "Cursor",
+                App::WorkBuddy => "WorkBuddy",
+                App::DeepSeekHarness => "DeepSeek Harness",
             };
             AppState {
                 id: app,
@@ -343,6 +422,11 @@ impl Computer {
 
     /// Writes our entry. A second call replaces it.
     pub fn connect(&self, app: App, setup: &Setup) -> Result<(), String> {
+        self.add_entry(app, setup)?;
+        self.keep_skill(app)
+    }
+
+    fn add_entry(&self, app: App, setup: &Setup) -> Result<(), String> {
         let args = setup.args()?;
         let program = setup
             .program
@@ -360,7 +444,18 @@ impl Computer {
             })
         });
         match app {
-            App::ClaudeDesktop | App::Cursor => {
+            App::DeepSeekHarness => {
+                // It takes names of up to 32 characters.
+                let name = ours.clone().unwrap_or_else(|| {
+                    let start: String = setup.browser_name.chars().take(20).collect();
+                    free_name(&start, |name| {
+                        entries.iter().any(|(other, _)| other == name)
+                    })
+                });
+                let file = self.settings_file(app);
+                harness::connect(&file, setup.browser_id, &name, program, &args)
+            }
+            App::ClaudeDesktop | App::Cursor | App::WorkBuddy => {
                 change_settings(&self.settings_file(app), |servers| {
                     let entry = servers.entry(name).or_insert_with(|| json!({}));
                     if !entry.is_object() {
@@ -398,7 +493,7 @@ impl Computer {
                         .map(drop)
                 };
                 if ours.is_some() {
-                    self.disconnect(app, setup.browser_id)?;
+                    self.remove_entry(app, setup.browser_id)?;
                 }
                 let result = add(&[&[program], &args[..]].concat());
                 if let (Err(_), Some((_, before))) = (&result, &before) {
@@ -425,6 +520,11 @@ impl Computer {
 
     /// Removes the entries for this browser and nothing else.
     pub fn disconnect(&self, app: App, browser_id: &str) -> Result<(), String> {
+        self.remove_entry(app, browser_id)?;
+        self.keep_skill(app)
+    }
+
+    fn remove_entry(&self, app: App, browser_id: &str) -> Result<(), String> {
         let names: Vec<String> = self
             .entries(app)?
             .into_iter()
@@ -435,7 +535,8 @@ impl Computer {
             return Ok(());
         }
         match app {
-            App::ClaudeDesktop | App::Cursor => {
+            App::DeepSeekHarness => harness::disconnect(&self.settings_file(app), browser_id),
+            App::ClaudeDesktop | App::Cursor | App::WorkBuddy => {
                 change_settings(&self.settings_file(app), |servers| {
                     // shift_remove keeps the order of the other entries.
                     names
@@ -481,6 +582,17 @@ fn is_ours(entry: &Value, browser_id: &str) -> bool {
             .windows(3)
             .any(|w| w[0] == "mcp" && w[1] == "--browser" && w[2] == browser_id),
         Value::Object(object) => object.values().any(|value| is_ours(value, browser_id)),
+        _ => false,
+    }
+}
+
+/// Whether an entry starts the connect mode of the Manager, for any browser.
+fn is_any_of_ours(entry: &Value) -> bool {
+    match entry {
+        Value::Array(list) => list
+            .windows(2)
+            .any(|w| w[0] == "mcp" && w[1] == "--browser"),
+        Value::Object(object) => object.values().any(is_any_of_ours),
         _ => false,
     }
 }
@@ -570,7 +682,11 @@ fn change_settings(
     );
     let mut text = serde_json::to_vec_pretty(&settings).map_err(|error| error.to_string())?;
     text.push(b'\n');
-    // Write through a link, and keep who may read the file.
+    replace_settings(file, &text)
+}
+
+/// Writes a settings file through a link, if it is one, and keeps who may read it.
+fn replace_settings(file: &Path, text: &[u8]) -> Result<(), String> {
     let target = match fs::canonicalize(file) {
         Ok(target) => target,
         Err(_) if fs::symlink_metadata(file).is_ok_and(|metadata| metadata.is_symlink()) => {
@@ -584,7 +700,7 @@ fn change_settings(
     let permissions = fs::metadata(&target)
         .map(|metadata| metadata.permissions())
         .ok();
-    write_private(&target, &text)?;
+    write_private(&target, text)?;
     if let Some(permissions) = permissions {
         let _ = fs::set_permissions(&target, permissions);
     }

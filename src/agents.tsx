@@ -57,6 +57,8 @@ const next = {
   "claude-desktop": "Quit Claude Desktop and open it again to use it.",
   codex: "Start a new Codex session to use it.",
   cursor: "Restart Cursor to use it.",
+  workbuddy: "Approve it in WorkBuddy, under its MCP settings, then restart WorkBuddy.",
+  "deepseek-harness": "Start a new chat in DeepSeek Harness to use it.",
 };
 
 function AppRow({
@@ -131,8 +133,8 @@ function Apps({ browser, downloading }: { browser: Browser; downloading: string 
   if (!apps.length)
     return (
       <p className="hint">
-        No AI app was found. The Manager looks for Claude Code, Claude Desktop, Codex and Cursor. For another app, set it up
-        yourself below.
+        No AI app was found. The Manager looks for Claude Code, Claude Desktop, Codex, Cursor, WorkBuddy and DeepSeek Harness. For
+        another app, set it up yourself below.
       </p>
     );
   return (

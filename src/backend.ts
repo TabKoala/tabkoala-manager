@@ -24,7 +24,7 @@ export const startBrowser = (id: string) => invoke<void>("start_browser", { id }
 export const stopBrowser = (id: string) => invoke<void>("stop_browser", { id });
 export const showBrowser = (id: string) => invoke<void>("show_browser", { id });
 export type AiApp = {
-  id: "claude-code" | "claude-desktop" | "codex" | "cursor";
+  id: "claude-code" | "claude-desktop" | "codex" | "cursor" | "workbuddy" | "deepseek-harness";
   name: string;
   entry: string | null;
   stale: boolean;
