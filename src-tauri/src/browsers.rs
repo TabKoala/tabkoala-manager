@@ -1534,9 +1534,28 @@ pub mod tests {
                 Command::new("ps").args(["-axww", "-o", "command"]).output()
             };
             let list = list.unwrap().stdout;
-            String::from_utf8_lossy(&list)
-                .matches(folder.0.to_str().unwrap())
-                .count()
+            let folder = folder.0.to_str().unwrap();
+            let ours: Vec<String> = String::from_utf8_lossy(&list)
+                .lines()
+                .filter(|line| line.contains(folder))
+                .map(String::from)
+                .collect();
+            ours
+        };
+        // Other processes of the browser, such as its crash handler, can end some seconds after it.
+        let all_ended = || {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                let left = processes();
+                if left.is_empty() {
+                    break;
+                }
+                assert!(
+                    Instant::now() < end,
+                    "processes of the browser are left: {left:#?}"
+                );
+                sleep(Duration::from_millis(500));
+            }
         };
         let status = |manager: &Manager| manager.list().unwrap()[0].status;
         let wait = Duration::from_secs(30);
@@ -1559,7 +1578,7 @@ pub mod tests {
         assert!(report.starts_with("GET /report?de-DE,de,"), "{report}");
         // Chrome ignores TZ on Windows. The window says so.
         assert!(cfg!(windows) || report.contains(",Asia/Tokyo "), "{report}");
-        assert_ne!(processes(), 0);
+        assert!(!processes().is_empty());
 
         // Another process of the app, such as connect mode, sees the browser.
         watch.step("a second process looks");
@@ -1574,7 +1593,7 @@ pub mod tests {
             port.is_some_and(|(_, port)| answers(port))
         );
         let after = status(&manager);
-        assert_eq!(after, "running", "browser processes: {}", processes());
+        assert_eq!(after, "running", "browser processes: {:?}", processes());
 
         // Two browsers run at the same time.
         watch.step("start and stop a second browser");
@@ -1625,8 +1644,7 @@ pub mod tests {
             "the browser had to be killed"
         );
         assert_eq!(status(&manager), "stopped");
-        sleep(Duration::from_secs(1));
-        assert_eq!(processes(), 0);
+        all_ended();
 
         // After a restart of the app.
         watch.step("after a restart");
@@ -1640,8 +1658,7 @@ pub mod tests {
             "{report}"
         );
         manager.stop(&id).unwrap();
-        sleep(Duration::from_secs(1));
-        assert_eq!(processes(), 0);
+        all_ended();
 
         // The request that stops a browser on Windows. Chrome 160 on macOS accepts it and then hangs, so the test only
         // checks that Stop still ends such a browser. On Windows, the first Stop of the test checks the request itself.
@@ -1655,7 +1672,6 @@ pub mod tests {
         manager.stop(&id).unwrap();
         assert_eq!(status(&manager), "stopped");
         assert!(quit_over_cdp(port).is_none());
-        sleep(Duration::from_secs(1));
-        assert_eq!(processes(), 0);
+        all_ended();
     }
 }
