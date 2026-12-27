@@ -92,6 +92,14 @@ summary{font-weight:600;padding:.55rem 0}
 .snippet button:focus-visible{outline-color:currentColor}
 .buttons{display:flex;justify-content:flex-end;gap:.6rem;margin-top:1.25rem}
 form .buttons{margin-top:.35rem}
+.check{display:flex;align-items:center;gap:.5rem;font-weight:400}
+.check input{width:auto}
+.records{margin:.75rem 0}
+.records img{display:block;width:100%;border:1px solid var(--line);border-radius:8px}
+.records ol{margin:.5rem 0;padding-left:1.25rem;font-size:.8125rem;overflow-wrap:anywhere}
+.records .address,.records ol{-webkit-user-select:text;user-select:text}
+.records .address{overflow-wrap:anywhere;font-size:.875rem}
+.records button{margin-bottom:.5rem}
 .question{display:grid;gap:.6rem;padding:1rem 1.25rem}
 .question h1{font-size:1.125rem}
 .question .buttons{margin-top:0}

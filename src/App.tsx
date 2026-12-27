@@ -3,10 +3,11 @@ import { ConnectDialog, CopyButton } from "./agents";
 import { type Browser, deleteBrowser, getState, type State, showBrowser, signOut, startBrowser, stopBrowser } from "./backend";
 import { ConfirmDialog, EditDialog, SignInDialog } from "./dialogs";
 import { Koala } from "./Koala";
+import { RecordsDialog } from "./records";
 
 type Open =
   | { kind: "edit"; browser?: Browser }
-  | { kind: "delete" | "connect"; browser: Browser }
+  | { kind: "delete" | "connect" | "history"; browser: Browser }
   | { kind: "sign-in" | "sign-out" }
   | null;
 
@@ -58,6 +59,14 @@ function Row({
           aria-label={`Connect an agent to ${name}`}
         >
           Connect an agent
+        </button>
+        <button
+          type="button"
+          className="quiet"
+          onClick={() => open({ kind: "history", browser })}
+          aria-label={`History of ${name}`}
+        >
+          History
         </button>
         <button type="button" className="quiet" onClick={() => open({ kind: "edit", browser })} aria-label={`Edit ${name}`}>
           Edit
@@ -122,6 +131,8 @@ function Dialogs({
       const browser = browsers.find((browser) => browser.id === dialog.browser.id);
       return browser && <ConnectDialog browser={browser} downloading={downloading} close={close} refresh={refresh} />;
     }
+    case "history":
+      return <RecordsDialog browser={dialog.browser} close={close} />;
     case "edit":
       return <EditDialog browser={dialog.browser} close={close} />;
     case "delete":

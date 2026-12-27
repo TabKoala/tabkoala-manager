@@ -1,6 +1,6 @@
 //! The list of browsers, their data folders and their processes.
 
-use crate::download;
+use crate::{download, proof};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -40,6 +40,8 @@ pub struct Settings {
     pub name: String,
     /// The colour of the window, as #rrggbb.
     pub color: String,
+    /// "off" keeps no screenshot in the records of this browser.
+    pub screenshots: String,
     pub note: String,
     pub proxy: String,
     pub language: String,
@@ -125,6 +127,7 @@ impl Settings {
         for text in [
             &mut self.name,
             &mut self.color,
+            &mut self.screenshots,
             &mut self.note,
             &mut self.proxy,
             &mut self.language,
@@ -140,6 +143,9 @@ impl Settings {
         }
         if !self.color.is_empty() && rgb(&self.color).is_none() {
             return Err("Enter a colour such as #2f7d5b.".into());
+        }
+        if !matches!(self.screenshots.as_str(), "" | "off") {
+            return Err("Screenshots are either on or off.".into());
         }
         if self.note.chars().count() > 500
             || self.note.contains(|c: char| c.is_control() && c != '\n')
@@ -468,6 +474,24 @@ impl Manager {
         Ok(())
     }
 
+    /// A JPEG, as base64 text, of the tab at this address, or else of the first one.
+    pub fn picture(&self, id: &str, url: &str) -> Option<String> {
+        let port = self.ready_port(id).ok()?;
+        let mut reply = local_agent()
+            .get(format!("http://127.0.0.1:{port}/json/list"))
+            .call()
+            .ok()?;
+        let targets: Vec<Value> = reply.body_mut().read_json().ok()?;
+        let mut pages = targets.iter().filter(|target| target["type"] == "page");
+        let first = pages.clone().next()?;
+        let page = pages.find(|page| page["url"] == url).unwrap_or(first);
+        let mut socket = socket(port, page["webSocketDebuggerUrl"].as_str()?)?;
+        socket.get_ref().set_read_timeout(Some(STOP_LIMIT)).ok()?;
+        let params = json!({ "format": "jpeg", "quality": 70 });
+        let shot = ask(&mut socket, "Page.captureScreenshot", params)?;
+        shot["data"].as_str().map(Into::into)
+    }
+
     /// Changes the browser with this id, or adds one. Returns its id.
     pub fn save(&self, id: Option<&str>, settings: Settings) -> Result<String, String> {
         let settings = settings.checked()?;
@@ -510,6 +534,7 @@ impl Manager {
             }
             _ => {}
         }
+        proof::delete(&self.folder, id, None)?;
         browsers.retain(|browser| browser.id != id);
         self.write(&browsers)
     }
@@ -785,23 +810,23 @@ fn local_agent() -> ureq::Agent {
 
 /// Connects to the CDP socket of the browser on this port. Reads and writes end after a second.
 fn cdp(port: u16) -> Option<WebSocket<TcpStream>> {
-    const LIMIT: Option<Duration> = Some(Duration::from_secs(1));
     let mut reply = local_agent()
         .get(format!("http://127.0.0.1:{port}/json/version"))
         .call()
         .ok()?;
     let version: Value = reply.body_mut().read_json().ok()?;
-    // The address in the reply only names the target. The connection always goes to this port.
+    socket(port, version["webSocketDebuggerUrl"].as_str()?)
+}
+
+/// The address only names the target. The connection always goes to this port.
+fn socket(port: u16, address: &str) -> Option<WebSocket<TcpStream>> {
+    const LIMIT: Option<Duration> = Some(Duration::from_secs(1));
     let stream =
         TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1))
             .ok()?;
     stream.set_read_timeout(LIMIT).ok()?;
     stream.set_write_timeout(LIMIT).ok()?;
-    Some(
-        tungstenite::client(version["webSocketDebuggerUrl"].as_str()?, stream)
-            .ok()?
-            .0,
-    )
+    Some(tungstenite::client(address, stream).ok()?.0)
 }
 
 /// One command and its reply.

@@ -5,6 +5,7 @@ mod ask;
 mod browsers;
 mod connect;
 mod download;
+mod proof;
 mod sign_in;
 
 use apps::{App, AppState, Computer, Setup};
@@ -247,6 +248,31 @@ async fn sign_out(app: AppHandle) -> Result<(), String> {
     .await
 }
 
+#[tauri::command]
+async fn list_records(app: AppHandle, id: String) -> Result<Vec<proof::Record>, String> {
+    run(app, move |_, manager| proof::list(manager.folder(), &id)).await
+}
+
+#[tauri::command]
+async fn record_picture(
+    app: AppHandle,
+    id: String,
+    name: String,
+) -> Result<Option<String>, String> {
+    run(app, move |_, manager| {
+        proof::picture(manager.folder(), &id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_records(app: AppHandle, id: String, name: Option<String>) -> Result<(), String> {
+    run(app, move |_, manager| {
+        proof::delete(manager.folder(), &id, name.as_deref())
+    })
+    .await
+}
+
 #[derive(Serialize)]
 struct Question {
     id: String,
@@ -374,6 +400,7 @@ fn main() {
             }
             // Kept until the Manager ends.
             app.manage(ask::manager_lock(&folder));
+            proof::prune_all(&folder);
             let manager = Manager::new(folder, browser.map(Into::into));
             // If this fails, connecting an AI app says so.
             let _ = manager.save_for_connect();
@@ -397,7 +424,10 @@ fn main() {
             open_sign_in_page,
             sign_out,
             get_question,
-            answer_question
+            answer_question,
+            list_records,
+            record_picture,
+            delete_records
         ])
         .run(tauri::generate_context!())
         .expect("TabKoala Manager could not start");

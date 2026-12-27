@@ -14,7 +14,7 @@ import { preview } from "vite";
 const folder = process.argv[2];
 mkdirSync(folder, { recursive: true });
 
-const none = { color: "", note: "", proxy: "", language: "", timezone: "", status: "stopped", endpoint: null };
+const none = { color: "", screenshots: "", note: "", proxy: "", language: "", timezone: "", status: "stopped", endpoint: null };
 const browsers = [
   {
     ...none,
@@ -93,6 +93,15 @@ function fakeBackend({ state, someApps }) {
     },
     list_apps: () => structuredClone(state.apps ?? someApps),
     get_question: () => structuredClone(state.question),
+    list_records: () => [
+      {
+        name: "1-1",
+        started: 1_790_000_000_000,
+        finished: true,
+        steps: [{ time: 0, tool: "browser_navigate", address: "https://shop.example/orders" }],
+      },
+    ],
+    record_picture: () => null,
   };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: state.question ? "ask" : "main" } },
@@ -247,6 +256,15 @@ try {
       let page = await open(start, scheme, width);
       await shoot(page, name("list"));
 
+      await page.getByRole("button", { name: "History of Research agent" }).click();
+      await page.getByText("1 step").click();
+      await shoot(page, name("history"));
+      await page.getByRole("button", { name: "Delete all" }).click();
+      assert.deepEqual((await calls(page)).filter(([command]) => command === "delete_records").at(-1), [
+        "delete_records",
+        { id: "1", name: null },
+      ]);
+      await page.getByRole("button", { name: "Close" }).click();
       await page.getByRole("button", { name: "Connect an agent to Research agent" }).click();
       await page.getByRole("button", { name: "Connect Claude Code" }).waitFor();
       assert(await page.getByRole("button", { name: "Connect Cursor" }).isDisabled());

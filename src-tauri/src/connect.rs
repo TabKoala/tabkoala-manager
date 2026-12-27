@@ -1,9 +1,11 @@
 //! Connect mode: what an AI app starts. It passes messages to the Playwright MCP server, and starts the browser when
-//! the first tool is used. It adds one tool of its own, to ask the person at the computer for help.
+//! the first tool is used. It adds two tools of its own, to ask the person at the
+//! computer for help and to say that a task is finished, and keeps a record of what was done.
 
 use crate::apps::{Computer, MCP_PACKAGE};
 use crate::ask;
 use crate::browsers::Manager;
+use crate::proof::{self, Recorder};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -13,6 +15,7 @@ use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
 
 const ASK: &str = "ask_user";
+const FINISH: &str = "finish_task";
 /// Shorter than the time AI apps give a tool.
 const PATIENCE: Duration = Duration::from_secs(45);
 const BUSY: &str = "The person at this computer is using this browser. Wait, then try again.";
@@ -48,9 +51,15 @@ pub fn run(args: Vec<String>) -> Result<i32, String> {
             let input = BufReader::new(std::io::stdin());
             let manager = Arc::new(manager);
             let data = manager.folder().to_path_buf();
-            let code = pass(server, input, std::io::stdout(), move |message| {
-                handle(&manager, &id, message)
-            });
+            let recorder = Arc::new(Mutex::new(Recorder::new(proof::folder(&data, &id)?)));
+            let replies = recorder.clone();
+            let code = pass(
+                server,
+                input,
+                std::io::stdout(),
+                move |message| handle(&manager, &id, &recorder, message),
+                move |line| locked(&replies).reply(line),
+            );
             ask::forget(&data);
             code
         }
@@ -118,11 +127,32 @@ enum Step {
     Later(Work),
 }
 
-fn handle(manager: &Arc<Manager>, id: &str, message: &Value) -> Step {
+fn locked<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn handle(
+    manager: &Arc<Manager>,
+    id: &str,
+    recorder: &Arc<Mutex<Recorder>>,
+    message: &Value,
+) -> Step {
     if message["method"] != "tools/call" {
         return Step::Forward;
     }
-    if message["params"]["name"] == ASK {
+    let tool = message["params"]["name"].as_str().unwrap_or_default();
+    if tool == FINISH {
+        let (manager, id, message) = (manager.clone(), id.to_string(), message.clone());
+        let recorder = recorder.clone();
+        return Step::Later(Box::new(move || {
+            result(
+                &message["id"],
+                finish(&manager, &id, &mut locked(&recorder)),
+            )
+        }));
+    }
+    if tool == ASK {
+        locked(recorder).call(&Value::Null, ASK);
         let (manager, id, message) = (manager.clone(), id.to_string(), message.clone());
         return Step::Later(Box::new(move || {
             let reason = message["params"]["arguments"]["reason"].as_str();
@@ -138,9 +168,28 @@ fn handle(manager: &Arc<Manager>, id: &str, message: &Value) -> Step {
         .ensure_started(id)
         .and_then(|()| manager.ensure_page(id))
     {
-        Ok(()) => Step::Forward,
+        Ok(()) => {
+            // Any other name is not a tool of the server, and could be any text.
+            if tool.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                locked(recorder).call(&message["id"], tool);
+            }
+            Step::Forward
+        }
         Err(problem) => Step::Reply(result(&message["id"], Err(problem))),
     }
+}
+
+/// Ends the record of this task, with a picture of the browser unless the user turned that off.
+fn finish(manager: &Manager, id: &str, recorder: &mut Recorder) -> Result<String, String> {
+    let picture = if manager.settings(id)?.screenshots == "off" {
+        None
+    } else {
+        manager.picture(id, &recorder.last)
+    };
+    if !recorder.finish(picture) {
+        return Err("There is nothing to record yet.".into());
+    }
+    Ok("Saved. The person can open the record in TabKoala Manager.".into())
 }
 
 /// The reply to a tool call. An error is something the AI can read and act on.
@@ -249,6 +298,12 @@ fn with_our_tools(line: String) -> String {
             "required": ["reason"],
         },
     }));
+    tools.push(json!({
+        "name": FINISH,
+        "description": "Call this once when the task is done, with the result on the screen. TabKoala saves a \
+            screenshot, the address and the steps taken, so that the person can check the work.",
+        "inputSchema": { "type": "object", "properties": {} },
+    }));
     message.to_string()
 }
 
@@ -258,6 +313,7 @@ fn pass(
     client: impl BufRead + Send + 'static,
     output: impl Write + Send + 'static,
     mut handle: impl FnMut(&Value) -> Step + Send + 'static,
+    mut watch: impl FnMut(&str),
 ) -> Result<i32, String> {
     const NO_PIPE: &str = "The Playwright MCP server has no input or output.";
     let mut input = server.stdin.take().ok_or(NO_PIPE)?;
@@ -287,6 +343,7 @@ fn pass(
         // The browser stays open: other AI sessions may use it.
     });
     for line in replies.lines().map_while(Result::ok) {
+        watch(&line);
         send(&output, &with_our_tools(line));
     }
     let status = server.wait().map_err(|error| error.to_string())?;
@@ -302,17 +359,21 @@ mod tests {
     fn starts_the_browser_only_for_a_tool_and_tells_the_ai_why_it_cannot() {
         let folder = Folder::new();
         let manager = Arc::new(Manager::new(folder.0.clone(), None));
+        let recorder = Arc::new(Mutex::new(Recorder::new(folder.0.join("proof"))));
         for other in [json!({ "id": 1, "method": "initialize" }), json!(null)] {
-            assert!(matches!(handle(&manager, "a1", &other), Step::Forward));
+            assert!(matches!(
+                handle(&manager, "a1", &recorder, &other),
+                Step::Forward
+            ));
         }
         let call = json!({ "id": "a", "method": "tools/call" });
         let text = |step| match step {
             Step::Reply(reply) => reply["result"]["content"][0]["text"].clone(),
             _ => panic!("no reply"),
         };
-        assert_ne!(text(handle(&manager, "a1", &call)), BUSY);
+        assert_ne!(text(handle(&manager, "a1", &recorder, &call)), BUSY);
         ask::put(&folder.0, "a1", "Sign in").unwrap();
-        assert_eq!(text(handle(&manager, "a1", &call)), BUSY);
+        assert_eq!(text(handle(&manager, "a1", &recorder, &call)), BUSY);
     }
 
     #[test]
@@ -359,7 +420,14 @@ mod tests {
         // The AI app keeps its end open and sends nothing.
         let (read, _write) = std::io::pipe().unwrap();
         assert_eq!(
-            pass(server, BufReader::new(read), Vec::new(), |_| Step::Forward).unwrap(),
+            pass(
+                server,
+                BufReader::new(read),
+                Vec::new(),
+                |_| Step::Forward,
+                |_| {}
+            )
+            .unwrap(),
             3
         );
     }

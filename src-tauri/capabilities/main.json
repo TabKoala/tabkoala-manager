@@ -18,6 +18,9 @@
     "allow-sign-out",
     "allow-get-question",
     "allow-answer-question",
+    "allow-list-records",
+    "allow-record-picture",
+    "allow-delete-records",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

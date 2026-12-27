@@ -142,6 +142,10 @@ export function EditDialog({ browser, close }: { browser?: Browser; close: () =>
             />
           ))}
         </fieldset>
+        <label className="check">
+          <input type="checkbox" name="screenshots" value="off" defaultChecked={browser?.screenshots === "off"} />
+          Keep no screenshots of what agents do
+        </label>
         <label>
           Note
           <textarea name="note" defaultValue={browser?.note} maxLength={500} rows={2} />

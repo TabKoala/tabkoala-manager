@@ -1,6 +1,14 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export type Settings = { name: string; color: string; note: string; proxy: string; language: string; timezone: string };
+export type Settings = {
+  name: string;
+  color: string;
+  screenshots: string;
+  note: string;
+  proxy: string;
+  language: string;
+  timezone: string;
+};
 export type Browser = Settings & {
   id: string;
   status: "stopped" | "starting" | "running" | "stopping";
@@ -28,6 +36,11 @@ export const disconnectApp = (id: string, client: AiApp["id"]) => invoke<void>("
 export type Question = { id: string; browser: string; name: string; color: string; reason: string };
 export const getQuestion = () => invoke<Question | null>("get_question");
 export const answerQuestion = (id: string, done: boolean) => invoke<void>("answer_question", { id, done });
+export type Step = { time: number; tool: string; address: string };
+export type Entry = { name: string; started: number; finished: boolean; steps: Step[] };
+export const listRecords = (id: string) => invoke<Entry[]>("list_records", { id });
+export const recordPicture = (id: string, name: string) => invoke<string | null>("record_picture", { id, name });
+export const deleteRecords = (id: string, name: string | null) => invoke<void>("delete_records", { id, name });
 export const cancelSignIn = () => invoke<void>("cancel_sign_in");
 export const openSignInPage = () => invoke<void>("open_sign_in_page");
 export const signOut = () => invoke<void>("sign_out");

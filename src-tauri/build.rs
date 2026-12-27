@@ -16,6 +16,9 @@ fn main() {
         "sign_out",
         "get_question",
         "answer_question",
+        "list_records",
+        "record_picture",
+        "delete_records",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).unwrap();
 }
