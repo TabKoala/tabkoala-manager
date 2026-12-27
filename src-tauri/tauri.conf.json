@@ -12,6 +12,7 @@
     "windows": [
       {
         "title": "TabKoala Manager",
+        "visible": false,
         "width": 880,
         "height": 640,
         "minWidth": 380,

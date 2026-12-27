@@ -1237,6 +1237,37 @@ mod tests {
                 );
             }
         }
+        // The agent asks for help while the Manager is closed. The Manager starts, and the answer reaches the agent.
+        watch.step("ask_user");
+        #[cfg(any(windows, target_os = "macos"))]
+        crate::browsers::tests::other_program_in_front();
+        let ask = json!({ "name": "ask_user", "arguments": { "reason": "Sign in." } });
+        writeln!(
+            input,
+            "{}",
+            json!({ "jsonrpc": "2.0", "id": "ask", "method": "tools/call", "params": ask })
+        )
+        .unwrap();
+        while crate::ask::waiting(&data).is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        #[cfg(any(windows, target_os = "macos"))]
+        println!("front while the agent waits: {}", front());
+        #[cfg(target_os = "macos")]
+        assert!(front().to_lowercase().contains("chrome"));
+        assert!(
+            crate::ask::manager_lock(&data).is_none(),
+            "no Manager started"
+        );
+        crate::ask::answer(&data, &crate::ask::waiting(&data)[0].id, true).unwrap();
+        let reply = output.next().expect("the server ended").unwrap();
+        assert!(reply.contains("The person says it is done"), "{reply}");
+        // It was started only to ask, so it ends.
+        while crate::ask::manager_lock(&data).is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
         drop(input);
         server.wait().unwrap();
         // The browser stays open. It must not hold the pipe to the AI app, which waits for its end.

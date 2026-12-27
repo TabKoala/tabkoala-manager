@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod ask;
 mod browsers;
 mod connect;
 mod download;
@@ -9,9 +10,11 @@ mod sign_in;
 use apps::{App, AppState, Computer, Setup};
 use browsers::{BrowserState, Manager, Settings};
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Manager as _, ipc::Channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+use tauri::{AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder, ipc::Channel};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
@@ -174,7 +177,7 @@ async fn connect_app(app: AppHandle, id: String, client: App) -> Result<(), Stri
         let _settling = settling.wait();
         let setup = Setup {
             browser_id: &id,
-            browser_name: &manager.name(&id)?,
+            browser_name: &manager.settings(&id)?.name,
             program: &program,
             data: &data,
         };
@@ -244,9 +247,101 @@ async fn sign_out(app: AppHandle) -> Result<(), String> {
     .await
 }
 
+#[derive(Serialize)]
+struct Question {
+    id: String,
+    browser: String,
+    name: String,
+    color: String,
+    reason: String,
+}
+
+/// The oldest request that waits for an answer.
+#[tauri::command]
+async fn get_question(app: AppHandle) -> Result<Option<Question>, String> {
+    run(app, |_, manager| {
+        let Some(request) = ask::waiting(manager.folder()).into_iter().next() else {
+            return Ok(None);
+        };
+        let settings = manager.settings(&request.browser)?;
+        Ok(Some(Question {
+            id: request.id,
+            browser: request.browser,
+            name: settings.name,
+            color: settings.color,
+            reason: request.reason,
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn answer_question(app: AppHandle, id: String, done: bool) -> Result<(), String> {
+    run(app, move |_, manager| {
+        ask::answer(manager.folder(), &id, done)
+    })
+    .await
+}
+
+/// Set when the user opens the main window. A Manager that was started only to ask never does, and ends with the last
+/// question.
+#[derive(Default)]
+struct Opened(AtomicBool);
+
+/// Brings the browser of each new request to the front, once, and shows the question in a small window that stays on
+/// top and does not take the focus.
+fn watch_questions(app: AppHandle) {
+    let mut shown = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let manager = app.state::<Manager>();
+        let first = ask::waiting(manager.folder()).into_iter().next();
+        let window = app.get_webview_window("ask");
+        match first {
+            Some(request) if request.asked != shown => {
+                // The window of the question comes first, so that the browser is the last to take the focus.
+                if window.is_none() {
+                    let built = WebviewWindowBuilder::new(&app, "ask", WebviewUrl::default())
+                        .title("TabKoala")
+                        .inner_size(360.0, 220.0)
+                        .position(40.0, 60.0)
+                        .resizable(false)
+                        .closable(false)
+                        .always_on_top(true)
+                        .focused(false)
+                        .build();
+                    if let Err(error) = built {
+                        eprintln!("The question could not be shown: {error}");
+                        continue;
+                    }
+                }
+                if let Err(problem) = manager.show(&request.browser) {
+                    eprintln!("{problem}");
+                }
+                shown = request.asked;
+            }
+            Some(_) => {}
+            None => {
+                shown = 0;
+                if let Some(window) = window {
+                    let _ = window.destroy();
+                }
+                if !app.state::<Opened>().0.load(Ordering::SeqCst) {
+                    app.exit(0);
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("mcp") {
+    let first = args.next();
+    // Connect mode starts the Manager with this to show a question. Its main window then stays closed.
+    let asked: Option<PathBuf> = (first.as_deref() == Some("--asked"))
+        .then(|| args.next().map(Into::into))
+        .flatten();
+    if first.as_deref() == Some("mcp") {
         let code = connect::run(args.collect()).unwrap_or_else(|problem| {
             eprintln!("{problem}");
             1
@@ -254,8 +349,11 @@ fn main() {
         std::process::exit(code);
     }
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            let window = app.get_webview_window("main");
+            if let Some(window) = window.filter(|_| !args.iter().any(|arg| arg == "--asked")) {
+                app.state::<Opened>().0.store(true, Ordering::SeqCst);
+                let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
@@ -263,12 +361,25 @@ fn main() {
         .manage(SignIn::default())
         .manage(Download::default())
         .manage(Settling::default())
-        .setup(|app| {
+        .manage(Opened::default())
+        .setup(move |app| {
             let browser = std::env::var_os("TABKOALA_BROWSER_PATH").filter(|path| !path.is_empty());
-            let manager = Manager::new(app.path().app_data_dir()?, browser.map(Into::into));
+            let folder = match &asked {
+                Some(folder) => folder.clone(),
+                None => app.path().app_data_dir()?,
+            };
+            if let (None, Some(main)) = (&asked, app.get_webview_window("main")) {
+                main.show()?;
+                app.state::<Opened>().0.store(true, Ordering::SeqCst);
+            }
+            // Kept until the Manager ends.
+            app.manage(ask::manager_lock(&folder));
+            let manager = Manager::new(folder, browser.map(Into::into));
             // If this fails, connecting an AI app says so.
             let _ = manager.save_for_connect();
             app.manage(manager);
+            let handle = app.handle().clone();
+            std::thread::spawn(move || watch_questions(handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -284,7 +395,9 @@ fn main() {
             sign_in,
             cancel_sign_in,
             open_sign_in_page,
-            sign_out
+            sign_out,
+            get_question,
+            answer_question
         ])
         .run(tauri::generate_context!())
         .expect("TabKoala Manager could not start");

@@ -1,7 +1,7 @@
 {
   "identifier": "main",
   "description": "Everything the window may call",
-  "windows": ["main"],
+  "windows": ["main", "ask"],
   "permissions": [
     "allow-get-state",
     "allow-save-browser",
@@ -16,6 +16,8 @@
     "allow-cancel-sign-in",
     "allow-open-sign-in-page",
     "allow-sign-out",
+    "allow-get-question",
+    "allow-answer-question",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

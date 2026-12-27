@@ -25,6 +25,9 @@ export type AiApp = {
 export const listApps = (id: string) => invoke<AiApp[]>("list_apps", { id });
 export const connectApp = (id: string, client: AiApp["id"]) => invoke<void>("connect_app", { id, client });
 export const disconnectApp = (id: string, client: AiApp["id"]) => invoke<void>("disconnect_app", { id, client });
+export type Question = { id: string; browser: string; name: string; color: string; reason: string };
+export const getQuestion = () => invoke<Question | null>("get_question");
+export const answerQuestion = (id: string, done: boolean) => invoke<void>("answer_question", { id, done });
 export const cancelSignIn = () => invoke<void>("cancel_sign_in");
 export const openSignInPage = () => invoke<void>("open_sign_in_page");
 export const signOut = () => invoke<void>("sign_out");

@@ -92,6 +92,9 @@ summary{font-weight:600;padding:.55rem 0}
 .snippet button:focus-visible{outline-color:currentColor}
 .buttons{display:flex;justify-content:flex-end;gap:.6rem;margin-top:1.25rem}
 form .buttons{margin-top:.35rem}
+.question{display:grid;gap:.6rem;padding:1rem 1.25rem}
+.question h1{font-size:1.125rem}
+.question .buttons{margin-top:0}
 @media(max-width:36rem){
 main{padding-left:1rem;padding-right:1rem}
 header{--side:1rem;padding-right:.5rem}

@@ -6,6 +6,7 @@ The first version.
 
 - Browsers with their own data folder, proxy, language and time zone.
 - A name and a colour on each browser window.
+- `ask_user`: an agent asks you to sign in or enter a code, and waits until you are done.
 - One-click connection to Claude Code, Claude Desktop, Codex and Cursor.
 - Browsers that an AI agent starts, with `Show` to take over.
 - Download of the TabKoala browser, once it is released.

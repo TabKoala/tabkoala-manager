@@ -14,6 +14,8 @@ fn main() {
         "cancel_sign_in",
         "open_sign_in_page",
         "sign_out",
+        "get_question",
+        "answer_question",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).unwrap();
 }

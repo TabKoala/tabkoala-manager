@@ -9,6 +9,8 @@ It is in development and not released. The TabKoala browser is not released eith
 ## What it does
 
 - A browser keeps its cookies and sign-ins after a restart. Proxy, language and time zone are set per browser.
+- Each browser window shows the name of the browser on its bookmarks bar, in its own colour.
+- An agent that needs you to sign in, solve a captcha or enter a code calls `ask_user`. The window comes to the front, and the agent goes on after you press `Done`.
 - `Connect` adds one entry, named after the browser, to the AI app. `Disconnect` removes it. Other entries stay as they are.
 - The browser starts when the agent first uses it, also with the Manager closed, and stays open until you close or stop it. `Show` brings its window to the front, so that you can sign in or solve a captcha.
 - The agent can use every account you are signed in to in that browser. Any program on this computer can use its CDP address.
@@ -19,6 +21,7 @@ It is in development and not released. The TabKoala browser is not released eith
 - Time zones on Windows with a stand-in browser. On macOS, dates and numbers in pages follow the system language.
 - On Linux, the system decides whether a browser that an agent starts opens in front.
 - On macOS, a tab that an agent opens later brings the browser to the front.
+- A password or code that you typed but did not send stays in its field, where the agent can read it after `Done`.
 
 ## Install
 

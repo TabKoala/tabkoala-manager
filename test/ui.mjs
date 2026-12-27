@@ -92,8 +92,10 @@ function fakeBackend({ state, someApps }) {
       return structuredClone(state);
     },
     list_apps: () => structuredClone(state.apps ?? someApps),
+    get_question: () => structuredClone(state.question),
   };
   window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: state.question ? "ask" : "main" } },
     transformCallback: (callback) => {
       const id = next++;
       callbacks[id] = callback;
@@ -236,6 +238,12 @@ try {
       ["dark", 380],
     ].map(async ([scheme, width]) => {
       const name = (part) => `${part}-${scheme}-${width}`;
+      const question = { id: "1-2", browser: "1", name: "Research agent", color: "#1f6fb2", reason: "Sign in to the shop." };
+      const asked = await open({ ...start, question }, scheme, width);
+      await shoot(asked, name("question"));
+      await asked.getByRole("button", { name: "Done" }).click();
+      assert.deepEqual((await calls(asked)).at(-1), ["answer_question", { id: "1-2", done: true }]);
+      await asked.close();
       let page = await open(start, scheme, width);
       await shoot(page, name("list"));
 

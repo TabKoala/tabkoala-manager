@@ -333,8 +333,12 @@ impl Manager {
         (!text.is_empty()).then(|| text.into())
     }
 
-    pub fn name(&self, id: &str) -> Result<String, String> {
-        Ok(find(&mut self.read()?, id)?.settings.name.clone())
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub fn settings(&self, id: &str) -> Result<Settings, String> {
+        Ok(find(&mut self.read()?, id)?.settings.clone())
     }
 
     /// Returns when the browser answers, and starts it if it is not running.
@@ -616,12 +620,8 @@ impl Manager {
         if !settings.timezone.is_empty() {
             command.env("TZ", &settings.timezone);
         }
-        // An AI app starts connect mode with few variables, so use those of the last session of the Manager.
         #[cfg(target_os = "linux")]
-        command.envs(missing_session(
-            &fs::read(self.folder.join("session")).unwrap_or_default(),
-            |name| std::env::var_os(name).is_some(),
-        ));
+        add_session(&mut command, &self.folder);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
@@ -751,6 +751,15 @@ fn open_page(port: u16, behind: bool) -> Result<(), String> {
         )
     });
     opened.map(drop).ok_or_else(|| NO_ANSWER.into())
+}
+
+/// An AI app starts connect mode with few variables, so use those of the last session of the Manager.
+#[cfg(target_os = "linux")]
+pub fn add_session(command: &mut Command, folder: &Path) {
+    command.envs(missing_session(
+        &fs::read(folder.join("session")).unwrap_or_default(),
+        |name| std::env::var_os(name).is_some(),
+    ));
 }
 
 /// The saved session variables that this process does not have.
