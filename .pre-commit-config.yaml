@@ -1,0 +1,78 @@
+# Run with prek 0.6.2: prek run --all-files. Install the hooks with: prek install
+minimum_pre_commit_version: "3.2.0"
+exclude: ^(package-lock\.json|src-tauri/Cargo\.lock)$
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: check-json
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+      - id: detect-private-key
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
+        args: []
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/biomejs/pre-commit
+    rev: v2.6.12
+    hooks:
+      - id: biome-check
+        args: [--error-on-warnings]
+        types_or: [javascript, jsx, ts, tsx, json]
+        additional_dependencies: ["@biomejs/biome@2.6.12"]
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: v3.15.0-1
+    hooks:
+      - id: shfmt
+        args: [-w, -i, "2"]
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.12.0.1
+    hooks:
+      - id: shellcheck
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+  - repo: https://github.com/EmbarkStudios/cargo-deny
+    rev: "0.22.3"
+    hooks:
+      - id: cargo-deny
+        args: [--manifest-path, src-tauri/Cargo.toml, --all-features, check, -D, warnings]
+  - repo: https://github.com/bnjbvr/cargo-machete
+    rev: v0.10.1
+    hooks:
+      - id: cargo-machete
+        args: [src-tauri]
+  - repo: local
+    hooks:
+      - id: tsc
+        name: tsc
+        language: system
+        entry: npm run --silent typecheck
+        pass_filenames: false
+        files: \.(ts|tsx)$|^tsconfig\.json$
+      - id: rustfmt
+        name: rustfmt
+        language: system
+        entry: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+        pass_filenames: false
+        files: \.rs$
+      - id: clippy
+        name: clippy, which needs the built window
+        language: system
+        entry: sh -c 'npm run --silent build && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings'
+        pass_filenames: false
+        files: \.rs$|^src-tauri/

@@ -1,0 +1,22 @@
+{
+  "identifier": "main",
+  "description": "Everything the window may call",
+  "windows": ["main"],
+  "permissions": [
+    "allow-get-state",
+    "allow-save-browser",
+    "allow-delete-browser",
+    "allow-start-browser",
+    "allow-stop-browser",
+    "allow-show-browser",
+    "allow-list-apps",
+    "allow-connect-app",
+    "allow-disconnect-app",
+    "allow-sign-in",
+    "allow-cancel-sign-in",
+    "allow-open-sign-in-page",
+    "allow-sign-out",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

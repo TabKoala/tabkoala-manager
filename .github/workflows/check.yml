@@ -1,0 +1,89 @@
+# Runs check.sh, then installs the built app and opens it. Publishes nothing and uses no secrets.
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+          rustup component add clippy rustfmt
+          npm ci
+      - uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3
+        with:
+          prek-version: 0.6.2
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      # The end-to-end test connects these, with temporary settings and without a sign-in.
+      TABKOALA_EXPECT_APPS: claude-code,codex,cursor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          case "$RUNNER_OS" in
+            Windows) browser='C:\Program Files\Google\Chrome\Application\chrome.exe' ;;
+            macOS) browser='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ;;
+            *) browser=/usr/bin/google-chrome ;;
+          esac
+          echo "TABKOALA_BROWSER_PATH=$browser" >> "$GITHUB_ENV"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb imagemagick xdotool x11-utils
+      # The two AI apps the end-to-end test connects. Not in package.json: nobody else needs them.
+      - run: npm install --global @anthropic-ai/claude-code @openai/codex # zizmor: ignore[adhoc-packages]
+      - run: ./check.sh
+      # The lint job only sees the code that is built on Linux.
+      - if: runner.os != 'Linux'
+        run: rustup component add clippy && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - if: runner.os != 'Linux'
+        run: ./test/installed.sh shots
+      # A desktop has a session bus. Without one, GTK waits about half a minute before the window appears.
+      - if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum dbus-run-session -- ./test/installed.sh shots
+      # Also after a failed check, so that the next run does not compile everything again.
+      - if: always() && steps.cache.outputs.cache-hit != 'true' && hashFiles('src-tauri/target/release/tabkoala-manager*') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screenshots-${{ runner.os }}
+          path: |
+            shots
+            target/screenshots

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": { "includes": ["**", "!target", "!src-tauri/target", "!src-tauri/gen", "!src-tauri/permissions", "!dist"] },
+  "formatter": { "useEditorconfig": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 130, "expand": "never" },
+  "linter": {
+    "rules": {
+      "complexity": { "noExcessiveCognitiveComplexity": "error", "noUselessCatch": "error" },
+      "suspicious": { "noConsole": { "level": "error", "options": { "allow": ["log", "error"] } } }
+    }
+  }
+}
