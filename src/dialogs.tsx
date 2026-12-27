@@ -31,6 +31,17 @@ function useStillOpen() {
   return open;
 }
 
+const colors: [string, string][] = [
+  ["#2f7d5b", "Green"],
+  ["#1f6fb2", "Blue"],
+  ["#6c4fb8", "Purple"],
+  ["#b83a7a", "Pink"],
+  ["#c0392b", "Red"],
+  ["#d9731a", "Orange"],
+  ["#c9a20c", "Yellow"],
+  ["#4a5560", "Grey"],
+];
+
 const languages = [
   "ar",
   "cs-CZ",
@@ -116,6 +127,21 @@ export function EditDialog({ browser, close }: { browser?: Browser; close: () =>
           Name
           <input name="name" defaultValue={browser?.name} required maxLength={60} autoComplete="off" autoFocus />
         </label>
+        <fieldset className="colors">
+          <legend>Window colour</legend>
+          {colors.map(([color, text]) => (
+            <input
+              key={color}
+              type="radio"
+              name="color"
+              value={color}
+              aria-label={text}
+              title={text}
+              defaultChecked={color === (browser?.color || colors[0]?.[0])}
+              style={{ background: color }}
+            />
+          ))}
+        </fieldset>
         <label>
           Note
           <textarea name="note" defaultValue={browser?.note} maxLength={500} rows={2} />

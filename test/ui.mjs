@@ -14,7 +14,7 @@ import { preview } from "vite";
 const folder = process.argv[2];
 mkdirSync(folder, { recursive: true });
 
-const none = { note: "", proxy: "", language: "", timezone: "", status: "stopped", endpoint: null };
+const none = { color: "", note: "", proxy: "", language: "", timezone: "", status: "stopped", endpoint: null };
 const browsers = [
   {
     ...none,
@@ -22,6 +22,7 @@ const browsers = [
     name: "Research agent",
     note: "Reads product pages every morning",
     proxy: "http://proxy.example.com:8080",
+    color: "#1f6fb2",
     language: "de-DE",
     timezone: "Europe/Berlin",
     status: "running",
@@ -276,6 +277,7 @@ try {
           id: "1",
           settings: {
             name: "Research agent",
+            color: "#1f6fb2",
             note: "Reads product pages every morning",
             proxy: "",
             language: "de-DE",

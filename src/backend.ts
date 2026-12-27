@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export type Settings = { name: string; note: string; proxy: string; language: string; timezone: string };
+export type Settings = { name: string; color: string; note: string; proxy: string; language: string; timezone: string };
 export type Browser = Settings & {
   id: string;
   status: "stopped" | "starting" | "running" | "stopping";

@@ -25,13 +25,16 @@ function Row({
   open: (dialog: Open) => void;
   fail: (reason: string) => void;
 }) {
-  const { id, name, note, status, endpoint, page } = browser;
+  const { id, name, color, note, status, endpoint, page } = browser;
   const details = [browser.proxy, browser.language, browser.timezone].filter(Boolean);
 
   return (
     <li className="row" data-status={status}>
       <div className="about">
-        <h2>{name}</h2>
+        <h2>
+          {color && <span className="swatch" style={{ background: color }} />}
+          {name}
+        </h2>
         <p className="status">{statusText[status]}</p>
         {status === "running" && page && (
           <p className="page" title={page.url}>
