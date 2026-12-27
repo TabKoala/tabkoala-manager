@@ -1415,6 +1415,74 @@ pub mod tests {
         seen
     }
 
+    /// The whole screen as a picture, for a person to look at.
+    pub fn capture_screen(file: &Path) {
+        let status = if cfg!(target_os = "macos") {
+            Command::new("screencapture").arg("-x").arg(file).status()
+        } else if cfg!(windows) {
+            let script = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+                $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
+                $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; \
+                [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); \
+                $i.Save($env:SHOT)";
+            powershell()
+                .args(["-Command", script])
+                .env("SHOT", file)
+                .status()
+        } else {
+            Command::new("import")
+                .args(["-window", "root"])
+                .arg(file)
+                .status()
+        };
+        assert!(status.unwrap().success(), "no picture of the screen");
+    }
+
+    /// The window colour must not reach pages. It opens windows, so only CI runs it.
+    #[test]
+    #[ignore = "opens windows; CI runs it"]
+    fn a_page_cannot_tell_the_window_colour() {
+        const LOOK: &str = "(() => { \
+            const colors = ['AccentColor', 'AccentColorText', 'ActiveText', 'ButtonFace', 'ButtonText', 'Canvas', \
+                'CanvasText', 'Field', 'Highlight', 'HighlightText', 'LinkText', 'SelectedItem'].map((name) => { \
+                const element = document.body.appendChild(document.createElement('p')); \
+                element.style.color = name; \
+                return [name, getComputedStyle(element).color]; \
+            }); \
+            const media = ['(prefers-color-scheme: dark)', '(prefers-contrast: more)', '(forced-colors: active)', \
+                '(inverted-colors: inverted)', '(prefers-reduced-transparency: reduce)', '(display-mode: browser)'] \
+                .map((query) => [query, matchMedia(query).matches]); \
+            return JSON.stringify([colors, media]); \
+        })()";
+        let _alone = one_browser_test();
+        let folder = Folder::new();
+        let program = std::env::var_os("TABKOALA_BROWSER_PATH").expect("set TABKOALA_BROWSER_PATH");
+        let manager = Manager::new(folder.0.clone(), Some(program.into()));
+        let seen: Vec<String> = ["", "#c0392b"]
+            .into_iter()
+            .map(|color| {
+                let settings = Settings {
+                    color: color.into(),
+                    ..named("Colour")
+                };
+                let id = manager.save(None, settings).unwrap();
+                manager.start(&id).unwrap();
+                manager.ensure_page(&id).unwrap();
+                sleep(Duration::from_secs(3));
+                let port = manager.ready_port(&id).unwrap();
+                let page = first_page(port).unwrap().unwrap().id;
+                let address = format!("ws://127.0.0.1:{port}/devtools/page/{page}");
+                let mut socket = socket(port, &address).unwrap();
+                let params = json!({ "expression": LOOK, "returnByValue": true });
+                let reply = ask(&mut socket, "Runtime.evaluate", params).unwrap();
+                manager.stop(&id).unwrap();
+                reply["result"]["value"].as_str().unwrap().to_string()
+            })
+            .collect();
+        println!("{}", seen[0]);
+        assert_eq!(seen[0], seen[1], "a page can tell the colour");
+    }
+
     #[test]
     fn keeps_the_settings_of_the_browser() {
         let folder = Folder::new();

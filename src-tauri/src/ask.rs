@@ -5,6 +5,7 @@ use crate::browsers::write_private;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A request that nobody has answered for this long is dropped.
@@ -46,9 +47,36 @@ fn write(folder: &Path, request: &Request) -> Result<(), String> {
     write_private(&file(folder, &request.id), &text)
 }
 
+/// Each process that asks holds a lock on a file of its own. The system releases it however the process ends.
+static HELD: Mutex<Vec<(PathBuf, fs::File)>> = Mutex::new(Vec::new());
+
+fn proof_of_life(folder: &Path, id: &str) -> PathBuf {
+    let process = id.rsplit('-').next().unwrap_or_default();
+    folder.join("ask").join(format!("alive-{process}"))
+}
+
+fn hold(folder: &Path, id: &str) -> Result<(), String> {
+    let path = proof_of_life(folder, id);
+    let mut held = HELD.lock().unwrap_or_else(|error| error.into_inner());
+    if held.iter().any(|(held, _)| *held == path) {
+        return Ok(());
+    }
+    write_private(&path, b"")?;
+    let file = fs::File::open(&path)
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|error| format!("{} cannot be locked: {error}", path.display()))?;
+    held.push((path, file));
+    Ok(())
+}
+
+fn alive(folder: &Path, id: &str) -> bool {
+    fs::File::open(proof_of_life(folder, id)).is_ok_and(|file| file.try_lock().is_err())
+}
+
 /// Asks, or goes on with the same question if this process has already asked it.
 pub fn put(folder: &Path, browser: &str, reason: &str) -> Result<Request, String> {
     let id = format!("{browser}-{}", std::process::id());
+    hold(folder, &id)?;
     if let Some(request) = read(folder, &id).filter(|r| r.reason == reason && !expired(r)) {
         return Ok(request);
     }
@@ -67,14 +95,21 @@ pub fn expired(request: &Request) -> bool {
     now().saturating_sub(request.asked) >= LIMIT.as_millis()
 }
 
-/// The requests that wait for an answer, the oldest first.
+/// The requests that wait for an answer, the oldest first. Those of processes that have ended are dropped.
 pub fn waiting(folder: &Path) -> Vec<Request> {
     let mut requests: Vec<_> = fs::read_dir(folder.join("ask"))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| read(folder, &entry.file_name().to_string_lossy()))
-        .filter(|request| request.done.is_none() && !expired(request))
+        .filter(|request| {
+            let alive = alive(folder, &request.id);
+            if !alive {
+                remove(folder, &request.id);
+                let _ = fs::remove_file(proof_of_life(folder, &request.id));
+            }
+            alive && request.done.is_none() && !expired(request)
+        })
         .collect();
     requests.sort_by_key(|request| request.asked);
     requests
@@ -131,5 +166,20 @@ mod tests {
         write(&folder.0, &Request { asked: 0, ..other }).unwrap();
         assert_eq!(waiting(&folder.0).len(), 1);
         assert!(read(&folder.0, "../a1").is_none());
+
+        let gone = Request {
+            id: "c3-0".into(),
+            asked: now(),
+            done: None,
+            ..first
+        };
+        write_private(&proof_of_life(&folder.0, &gone.id), b"").unwrap();
+        write(&folder.0, &gone).unwrap();
+        assert!(
+            !waiting(&folder.0)
+                .iter()
+                .any(|request| request.id == gone.id)
+        );
+        assert!(read(&folder.0, &gone.id).is_none());
     }
 }

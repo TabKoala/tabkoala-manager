@@ -22,6 +22,7 @@ It is in development and not released. The TabKoala browser is not released eith
 - Time zones on Windows with a stand-in browser. On macOS, dates and numbers in pages follow the system language.
 - On Linux, the system decides whether a browser that an agent starts opens in front.
 - On macOS, a tab that an agent opens later brings the browser to the front.
+- On Windows the browser of a question may only flash on the taskbar. The question stays on top, and `Show browser` brings it forward.
 - A password or code that you typed but did not send stays in its field, where the agent can read it after `Done`.
 
 ## Install

@@ -1252,6 +1252,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         std::thread::sleep(std::time::Duration::from_secs(10));
+        // A person checks in this picture that the question can be seen.
+        if let Some(shots) = std::env::var_os("TABKOALA_SHOTS") {
+            crate::browsers::tests::capture_screen(&PathBuf::from(shots).join("question.png"));
+        }
         #[cfg(any(windows, target_os = "macos"))]
         println!("front while the agent waits: {}", front());
         #[cfg(target_os = "macos")]

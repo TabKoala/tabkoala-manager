@@ -86,4 +86,4 @@ opens
   exit 1
 }
 
-TABKOALA_PROGRAM="$program" cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts
+TABKOALA_SHOTS="$(cd "$shots" && pwd)" TABKOALA_PROGRAM="$program" cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts a_page_cannot_tell
