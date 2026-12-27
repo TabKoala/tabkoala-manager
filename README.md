@@ -11,7 +11,7 @@ It is in development and not released. The TabKoala browser is not released eith
 - A browser keeps its cookies and sign-ins after a restart. Proxy, language and time zone are set per browser.
 - Each browser window shows the name of the browser on its bookmarks bar, in its own colour.
 - An agent that needs you to sign in, solve a captcha or enter a code calls `ask_user`. The window comes to the front, and the agent goes on after you press `Done`.
-- When an agent calls `finish_task`, the Manager keeps a screenshot, the address and the list of tools used, under `History`. It keeps no typed text, cookies or passwords, and leaves query and fragment off addresses. Records stay on this computer for 30 days, 200 MB at most. A screenshot can show a secret that was on the screen; it can be turned off for each browser.
+- When an agent calls `finish_task`, the Manager keeps a screenshot, the address and the list of tools used, under `History`. It keeps no typed text, cookies or passwords, and leaves query and fragment off addresses. The path stays, and a path can hold a secret too, as a password reset link does. Records stay on this computer for 30 days, 200 MB at most. A screenshot can show a secret that was on the screen; it can be turned off for each browser.
 - `Connect` adds one entry, named after the browser, to the AI app. `Disconnect` removes it. Other entries stay as they are.
 - The browser starts when the agent first uses it, also with the Manager closed, and stays open until you close or stop it. `Show` brings its window to the front, so that you can sign in or solve a captcha.
 - The agent can use every account you are signed in to in that browser. Any program on this computer can use its CDP address.
