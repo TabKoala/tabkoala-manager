@@ -15,7 +15,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder, ipc::Channel};
+use tauri::{
+    AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+    ipc::Channel,
+};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
@@ -314,6 +317,23 @@ async fn answer_question(app: AppHandle, id: String, done: bool) -> Result<(), S
 #[derive(Default)]
 struct Opened(AtomicBool);
 
+/// Away from the address bar, which the person reads before typing a password.
+fn to_lower_right(window: &tauri::WebviewWindow) {
+    let Ok(Some(screen)) = window.primary_monitor() else {
+        return;
+    };
+    let area = screen.work_area();
+    // The window with its title bar and a margin.
+    let size = LogicalSize::new(376.0, 272.0).to_physical::<i32>(screen.scale_factor());
+    let at = PhysicalPosition::new(
+        area.position.x + area.size.width as i32 - size.width,
+        area.position.y + area.size.height as i32 - size.height,
+    );
+    if let Err(error) = window.set_position(at) {
+        eprintln!("The question could not be moved: {error}");
+    }
+}
+
 /// Brings the browser of each new request to the front, once, and shows the question in a small window that stays on
 /// top and does not take the focus.
 fn watch_questions(app: AppHandle) {
@@ -330,15 +350,17 @@ fn watch_questions(app: AppHandle) {
                     let built = WebviewWindowBuilder::new(&app, "ask", WebviewUrl::default())
                         .title("TabKoala")
                         .inner_size(360.0, 220.0)
-                        .position(40.0, 60.0)
                         .resizable(false)
                         .closable(false)
                         .always_on_top(true)
                         .focused(false)
                         .build();
-                    if let Err(error) = built {
-                        eprintln!("The question could not be shown: {error}");
-                        continue;
+                    match built {
+                        Ok(window) => to_lower_right(&window),
+                        Err(error) => {
+                            eprintln!("The question could not be shown: {error}");
+                            continue;
+                        }
                     }
                 }
                 if let Err(problem) = manager.show(&request.browser) {

@@ -1432,7 +1432,13 @@ mod tests {
         let reply = output.next().expect("the server ended").unwrap();
         assert!(reply.contains("The person says it is done"), "{reply}");
         // It was started only to ask, so it ends.
+        let answered = std::time::Instant::now();
         while crate::ask::manager_lock(&data).is_none() {
+            assert!(
+                answered.elapsed().as_secs() < 30,
+                "the Manager did not end: {}",
+                log()
+            );
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
 

@@ -90,4 +90,13 @@ opens
   exit 1
 }
 
-TABKOALA_SHOTS="$(cd "$shots" && pwd)" TABKOALA_PROGRAM="$program" cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts a_page_cannot_tell
+# Built first, so that the limit is on the test alone. A test that hangs then ends with its output.
+cargo test --release --manifest-path src-tauri/Cargo.toml --no-run
+# macOS has no timeout command.
+limit() {
+  if command -v timeout >/dev/null; then timeout 600 "$@"; else perl -e 'alarm 600; exec @ARGV' "$@"; fi
+}
+export TABKOALA_PROGRAM="$program"
+TABKOALA_SHOTS="$(cd "$shots" && pwd)"
+export TABKOALA_SHOTS
+limit cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts a_page_cannot_tell

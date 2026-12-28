@@ -68,9 +68,13 @@ jobs:
         run: rustup component add clippy && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - if: runner.os != 'Linux'
         run: ./test/installed.sh shots
+        # Also ends processes that outlive the script and keep its output open.
+        timeout-minutes: 30
       # A desktop has a session bus. Without one, GTK waits about half a minute before the window appears.
       - if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum dbus-run-session -- ./test/installed.sh shots
+        # Also ends processes that outlive the script and keep its output open.
+        timeout-minutes: 30
       # Also after a failed check, so that the next run does not compile everything again.
       - if: always() && steps.cache.outputs.cache-hit != 'true' && hashFiles('src-tauri/target/release/tabkoala-manager*') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

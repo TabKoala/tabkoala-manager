@@ -446,15 +446,13 @@ impl Manager {
         // The first start of a browser on a computer can leave it busy for a while after its port is open.
         let end = Instant::now() + START_LIMIT;
         loop {
-            let done = match first_page(port) {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => open_page(port, true),
-                Err(_) => Err(NO_ANSWER.into()),
-            };
-            if done.is_ok() || Instant::now() >= end {
-                return done;
+            match first_page(port) {
+                Ok(Some(_)) => return Ok(()),
+                // Asked once: a window whose reply is lost must not be followed by another.
+                Ok(None) => return open_page(port, true),
+                Err(_) if Instant::now() < end => sleep(STEP),
+                Err(_) => return Err(NO_ANSWER.into()),
             }
-            sleep(STEP);
         }
     }
 
