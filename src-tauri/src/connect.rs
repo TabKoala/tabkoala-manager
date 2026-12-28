@@ -270,6 +270,10 @@ fn open_manager(folder: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(errors);
+    // WebView2 cannot open a folder that other processes still hold, as those of a Manager that was closed a moment
+    // ago can. This Manager stores nothing there, so it has a folder of its own.
+    #[cfg(windows)]
+    command.env("WEBVIEW2_USER_DATA_FOLDER", folder.join("webview"));
     #[cfg(target_os = "linux")]
     crate::browsers::add_session(&mut command, folder);
     // An AI app that ends its own group of processes must not take the Manager along.

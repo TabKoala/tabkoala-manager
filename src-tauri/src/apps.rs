@@ -740,6 +740,8 @@ fn replace_settings(file: &Path, text: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::browsers::tests::powershell;
     use crate::browsers::tests::{Folder, Watch, built_program, one_browser_test};
 
     const OTHERS: &str = r#"{"theme":"dark","mcpServers":{"zeta":{"command":"z","args":["1"],"env":{"KEY":"secret"}},"tabkoala-work":{"command":"their own"},"alpha":{"url":"https://example.com/mcp"}},"big":12345678901234567,"nested":{"b":1,"a":[true,null,1.5]}}"#;
@@ -1385,6 +1387,12 @@ mod tests {
         }
         // The agent asks for help while the Manager is closed. The Manager starts, and the answer reaches the agent.
         watch.step("ask_user");
+        // Shows which processes hold a WebView2 folder, such as those of the Manager that ran before.
+        #[cfg(windows)]
+        powershell()
+            .args(["-Command", "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object CommandLine"])
+            .status()
+            .unwrap();
         #[cfg(any(windows, target_os = "macos"))]
         crate::browsers::tests::other_program_in_front();
         let ask = json!({ "name": "ask_user", "arguments": { "reason": "Sign in." } });
@@ -1414,6 +1422,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert!(front().to_lowercase().contains("chrome"));
         println!("the Manager printed: {}", log());
+        assert_eq!(crate::browsers::tests::question_window(), "front");
         assert!(
             crate::ask::manager_lock(&data).is_none(),
             "the Manager ended: {}",

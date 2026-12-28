@@ -443,9 +443,18 @@ impl Manager {
     /// user has closed the last one.
     pub fn ensure_page(&self, id: &str) -> Result<(), String> {
         let port = self.ready_port(id)?;
-        match first_page(port).map_err(|_| NO_ANSWER)? {
-            Some(_) => Ok(()),
-            None => open_page(port, true),
+        // The first start of a browser on a computer can leave it busy for a while after its port is open.
+        let end = Instant::now() + START_LIMIT;
+        loop {
+            let done = match first_page(port) {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => open_page(port, true),
+                Err(_) => Err(NO_ANSWER.into()),
+            };
+            if done.is_ok() || Instant::now() >= end {
+                return done;
+            }
+            sleep(STEP);
         }
     }
 
@@ -1436,6 +1445,50 @@ pub mod tests {
                 .status()
         };
         assert!(status.unwrap().success(), "no picture of the screen");
+    }
+
+    /// "front" if the small window of a question is on the screen and nothing covers it, or else what is wrong.
+    pub fn question_window() -> String {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::Foundation::{POINT, RECT};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                FindWindowW, GA_ROOT, GetAncestor, GetWindowRect, IsWindowVisible, WindowFromPoint,
+            };
+            let title: Vec<u16> = "TabKoala\0".encode_utf16().collect();
+            let window = FindWindowW(std::ptr::null(), title.as_ptr());
+            if window.is_null() || IsWindowVisible(window) == 0 {
+                return "there is no question window".into();
+            }
+            let mut at: RECT = std::mem::zeroed();
+            GetWindowRect(window, &mut at);
+            let middle = POINT {
+                x: (at.left + at.right) / 2,
+                y: (at.top + at.bottom) / 2,
+            };
+            if GetAncestor(WindowFromPoint(middle), GA_ROOT) == window {
+                "front".into()
+            } else {
+                "covered".into()
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let output = if cfg!(target_os = "macos") {
+                let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/question.swift");
+                Command::new("swift").arg(script).output()
+            } else {
+                // The window manager lists the windows from back to front.
+                let script = "question=$(xdotool search --onlyvisible --name '^TabKoala$' | head -n 1); \
+                    [ -n \"$question\" ] || { echo there is no question window; exit; }; \
+                    top=$(xprop -root _NET_CLIENT_LIST_STACKING | awk '{print $NF}'); \
+                    if [ $((top)) -eq $((question)) ]; then echo front; else echo covered by $((top)); fi";
+                Command::new("sh").args(["-c", script]).output()
+            };
+            String::from_utf8_lossy(&output.unwrap().stdout)
+                .trim()
+                .into()
+        }
     }
 
     /// The window colour must not reach pages. It opens windows, so only CI runs it.

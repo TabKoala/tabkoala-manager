@@ -25,6 +25,10 @@ Linux)
   npm run tauri -- build --bundles deb
   sudo apt-get install -y ./"$bundle"/deb/*.deb
   program=/usr/bin/tabkoala-manager
+  # A desktop has a window manager, which keeps windows on top. Without one, the order is that of their creation.
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  trap 'kill "$wm" 2>/dev/null || true' EXIT
   ;;
 *)
   npm run tauri -- build --bundles nsis

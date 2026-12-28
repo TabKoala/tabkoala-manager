@@ -59,7 +59,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb imagemagick xdotool x11-utils
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb imagemagick xdotool x11-utils openbox
       # The two AI apps the end-to-end test connects. Not in package.json: nobody else needs them.
       - run: npm install --global @anthropic-ai/claude-code @openai/codex # zizmor: ignore[adhoc-packages]
       - run: ./check.sh
