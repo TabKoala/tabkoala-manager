@@ -204,7 +204,7 @@ fn result(id: &Value, answer: Result<String, String>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
-fn ask_person(manager: &Manager, id: &str, reason: &str) -> Result<String, String> {
+fn ask_person(manager: &Arc<Manager>, id: &str, reason: &str) -> Result<String, String> {
     let words: Vec<&str> = reason
         .split(|c: char| c.is_whitespace() || c.is_control())
         .collect();
@@ -219,14 +219,37 @@ fn ask_person(manager: &Manager, id: &str, reason: &str) -> Result<String, Strin
     {
         return Err("This browser has no window, so nobody can act in it.".into());
     }
+    // The AI app gives the whole call a limit, so the clock runs while the browser and the Manager start too.
+    let start = Instant::now();
+    let (owner, id) = (manager.clone(), id.to_string());
+    let request = within(PATIENCE, move || put_question(&owner, &id, &reason));
+    let Some(request) = request else {
+        return Ok(
+            "The browser is not ready yet. Call ask_user again with the same reason.".into(),
+        );
+    };
+    let patience = PATIENCE.saturating_sub(start.elapsed());
+    Ok(wait_for_answer(manager.folder(), &request?, patience).into())
+}
+
+/// Shows the question to the person, with the browser to act in. Returns the id of the request.
+fn put_question(manager: &Manager, id: &str, reason: &str) -> Result<String, String> {
     manager.ensure_started(id)?;
     manager.ensure_page(id)?;
-    let start = Instant::now();
-    let request = ask::put(manager.folder(), id, &reason)?;
+    let request = ask::put(manager.folder(), id, reason)?;
     // Without the Manager nobody sees the question, and it would only block the browser.
     open_manager(manager.folder()).inspect_err(|_| ask::remove(manager.folder(), &request.id))?;
-    let patience = PATIENCE.saturating_sub(start.elapsed());
-    Ok(wait_for_answer(manager.folder(), &request.id, patience).into())
+    Ok(request.id)
+}
+
+/// Runs the work and waits for its result for this long. The work goes on if it takes longer.
+fn within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (done, result) = std::sync::mpsc::channel();
+    spawn(move || done.send(work()));
+    result.recv_timeout(limit).ok()
 }
 
 fn wait_for_answer(folder: &Path, id: &str, patience: Duration) -> &'static str {
@@ -428,6 +451,13 @@ mod tests {
         let child = Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
         let problem = started(&folder.0, child, Duration::from_secs(20)).unwrap_err();
         assert!(problem.contains("ended at once"), "{problem}");
+    }
+
+    #[test]
+    fn stops_waiting_for_slow_work() {
+        assert_eq!(within(Duration::from_secs(20), || 1), Some(1));
+        let (_never, wait) = std::sync::mpsc::channel::<()>();
+        assert_eq!(within(Duration::ZERO, move || wait.recv()), None);
     }
 
     #[test]
