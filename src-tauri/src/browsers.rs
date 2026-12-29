@@ -639,7 +639,10 @@ impl Manager {
             .args(&self.extra_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(
+                fs::File::create(data.with_extension("stderr"))
+                    .map_or_else(|_| Stdio::null(), Stdio::from),
+            );
         if !settings.proxy.is_empty() {
             command.arg(format!("--proxy-server={}", settings.proxy));
         }
@@ -1416,7 +1419,10 @@ pub mod tests {
                 match cdp(port) {
                     Some(socket) => break socket,
                     None if asked.elapsed() < START_LIMIT => sleep(STEP),
-                    None => panic!("{label}: the browser does not answer"),
+                    None => {
+                        diagnose(manager, id, port);
+                        panic!("{label}: the browser does not answer")
+                    }
                 }
             };
             println!("{label}: connected after {:?}", asked.elapsed());
@@ -1431,6 +1437,81 @@ pub mod tests {
             seen.push((label, before, after));
         }
         seen
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn diagnose(manager: &Manager, id: &str, port: u16) {
+        let shots =
+            std::path::PathBuf::from(std::env::var_os("TABKOALA_SHOTS").unwrap_or_default());
+        capture_screen(&shots.join("failed.png"));
+        let record = fs::read_to_string(manager.folder.join("run").join(id));
+        let pid = record
+            .as_deref()
+            .ok()
+            .and_then(|text| text.split(' ').next());
+        println!("record: {record:?}");
+        for state in manager.list().unwrap() {
+            println!(
+                "manager sees port {:?}, running {:?}",
+                state.browser.port, state.status
+            );
+        }
+        let run = |name: &str, script: String| {
+            println!("=== {name}");
+            let _ = Command::new("sh").args(["-c", &script]).status();
+        };
+        let version = format!("http://127.0.0.1:{port}/json/version");
+        for attempt in 0..2 {
+            let asked = Instant::now();
+            let reply = local_agent()
+                .get(&version)
+                .call()
+                .map(|reply| reply.status());
+            println!(
+                "/json/version {attempt}: {reply:?} after {:?}",
+                asked.elapsed()
+            );
+        }
+        run(
+            "curl",
+            format!("curl -sS -m 30 -w '\\n%{{http_code}} in %{{time_total}} s\\n' {version} 2>&1"),
+        );
+        run("listening", format!("lsof -nP -iTCP:{port} 2>&1"));
+        run(
+            "front",
+            "lsappinfo info -only name $(lsappinfo front)".into(),
+        );
+        run("processes", "ps -axww -o pid,ppid,pgid,stat,%cpu,%mem,etime,command | grep -i 'chrome' | grep -v grep | cut -c1-260".into());
+        run(
+            "load",
+            "uptime; vm_stat | head -12; top -l 1 -n 10 -o cpu | tail -12".into(),
+        );
+        if let Some(pid) = pid {
+            run(
+                "sample",
+                format!(
+                    "sample {pid} 5 -file '{}' >/dev/null 2>&1; sed -n 1,160p '{0}'",
+                    shots.join("sample.txt").display()
+                ),
+            );
+        }
+        run(
+            "crash reports",
+            "ls -l ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>&1".into(),
+        );
+        run(
+            "browser stderr",
+            format!(
+                "tail -60 '{}'/browsers/*.stderr 2>&1",
+                manager.folder.display()
+            ),
+        );
+        println!("=== one minute later");
+        sleep(Duration::from_secs(60));
+        run(
+            "curl again",
+            format!("curl -sS -m 30 -w '\\n%{{http_code}} in %{{time_total}} s\\n' {version} 2>&1"),
+        );
     }
 
     /// The whole screen as a picture, for a person to look at.

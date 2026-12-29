@@ -1,0 +1,51 @@
+# Temporary: one test on an Intel Mac, with more to read when it fails.
+name: probe
+on:
+  push:
+    branches: [probe-mac]
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      TABKOALA_BROWSER_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci && npm run tauri -- build --bundles app
+      - run: cp -R "src-tauri/target/release/bundle/macos/TabKoala Manager.app" /Applications/
+      - run: |
+          mkdir -p shots
+          export TABKOALA_PROGRAM="/Applications/TabKoala Manager.app/Contents/MacOS/tabkoala-manager"
+          export TABKOALA_SHOTS="$PWD/shots"
+          cargo test --release --manifest-path src-tauri/Cargo.toml --no-run
+          perl -e 'alarm 600; exec @ARGV' cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts
+        timeout-minutes: 20
+      - if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shots
+          path: shots
