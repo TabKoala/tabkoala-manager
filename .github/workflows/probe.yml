@@ -1,4 +1,4 @@
-# Temporary: the same test on the macOS 15 Intel machine, twice.
+# Temporary: does Chrome keep answering on this Intel Mac without the icon service?
 name: probe
 on:
   push:
@@ -7,11 +7,7 @@ permissions:
   contents: read
 jobs:
   window:
-    strategy:
-      fail-fast: false
-      matrix:
-        attempt: [1, 2]
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 45
     defaults:
       run:
@@ -23,6 +19,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Stop the icon service
+        run: |
+          service="gui/$(id -u)/com.apple.iconservicesagent"
+          launchctl disable "$service"
+          launchctl bootout "$service" || echo "bootout returned $?"
+          sleep 5
+          if launchctl print "$service" >/dev/null 2>&1; then echo "still loaded"; exit 1; fi
+          echo "not loaded"
+      - name: Chrome alone
+        run: |
+          chrome="$TABKOALA_BROWSER_PATH"
+          "$chrome" --user-data-dir="$RUNNER_TEMP/alone" --remote-debugging-port=9333 --no-first-run \
+            --no-default-browser-check --password-store=basic --use-mock-keychain about:blank 2>/dev/null &
+          browser=$!
+          sleep 10
+          failed=0
+          for round in 1 2 3 4 5 6 7 8 9; do
+            for app in 'Google Chrome' TextEdit; do
+              open -a "$app"
+              sleep 5
+              curl -sS -o /dev/null -m 15 -w "$round, $app in front: %{http_code} in %{time_total} s at ${SECONDS} s\n" \
+                http://127.0.0.1:9333/json/version || failed=1
+            done
+          done
+          kill $browser || true
+          if pgrep -x iconservicesagent; then echo "the icon service runs again"; failed=1; fi
+          ls ~/Library/Logs/DiagnosticReports | grep iconservicesagent | tail -3
+          exit $failed
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -31,25 +55,24 @@ jobs:
             ~/.cargo/git
             src-tauri/target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-      - run: npm ci && npm run tauri -- build --bundles app
-      - run: cp -R "src-tauri/target/release/bundle/macos/TabKoala Manager.app" /Applications/
-      - run: |
+      - if: always()
+        run: npm ci && npm run tauri -- build --bundles app
+      - if: always()
+        run: cp -R "src-tauri/target/release/bundle/macos/TabKoala Manager.app" /Applications/
+      - if: always()
+        run: |
           mkdir -p shots
           export TABKOALA_PROGRAM="/Applications/TabKoala Manager.app/Contents/MacOS/tabkoala-manager"
           export TABKOALA_SHOTS="$PWD/shots"
           cargo test --release --manifest-path src-tauri/Cargo.toml --no-run
           perl -e 'alarm 600; exec @ARGV' cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts
         timeout-minutes: 20
-      - if: always() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: The icon service at the end
+        if: always()
+        run: |
+          pgrep -x iconservicesagent || echo "not running"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: shots-${{ matrix.attempt }}
+          name: shots
           path: shots
