@@ -1,4 +1,4 @@
-# Temporary: Chrome alone on an Intel Mac, to see whether it stops answering without the app.
+# Temporary: the same test on the macOS 15 Intel machine, twice.
 name: probe
 on:
   push:
@@ -6,39 +6,50 @@ on:
 permissions:
   contents: read
 jobs:
-  chrome:
-    runs-on: macos-26-intel
-    timeout-minutes: 15
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      TABKOALA_BROWSER_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci && npm run tauri -- build --bundles app
+      - run: cp -R "src-tauri/target/release/bundle/macos/TabKoala Manager.app" /Applications/
       - run: |
-          chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-          version=http://127.0.0.1:9333/json/version
-          mkdir shots
-          "$chrome" --user-data-dir="$RUNNER_TEMP/alone" --remote-debugging-port=9333 --no-first-run \
-            --no-default-browser-check --password-store=basic --use-mock-keychain about:blank 2>/dev/null &
-          browser=$!
-          sleep 20
-          ask() { curl -sS -o /dev/null -m 15 -w "$1: %{http_code} in %{time_total} s\n" $version 2>&1 || true; }
-          ask started
-          for round in 1 2 3; do
-            open -a 'Google Chrome'
-            sleep 5
-            ask "round $round, Chrome in front"
-            open -a TextEdit
-            sleep 5
-            ask "round $round, TextEdit in front"
-          done
-          sample $browser 3 -file shots/sample.txt >/dev/null 2>&1 || true
-          grep -m8 -E '_simulateOpening|SHKSharingService|ISIconManager|sharingServicesForItems' shots/sample.txt | cut -c1-200 || echo "not waiting in the share menu"
-          kill $browser || true
-          reports=~/Library/Logs/DiagnosticReports
-          ls $reports | grep iconservicesagent | tail -5
-          last=$(ls -t $reports/iconservicesagent-*.ips | head -1)
-          cp "$last" shots/
-          head -c 3500 "$last"
-          grep -m20 -E '"(type|signal|indicator|namespace|reasons?|details|symbol)"' "$last" || true
+          mkdir -p shots
+          export TABKOALA_PROGRAM="/Applications/TabKoala Manager.app/Contents/MacOS/tabkoala-manager"
+          export TABKOALA_SHOTS="$PWD/shots"
+          cargo test --release --manifest-path src-tauri/Cargo.toml --no-run
+          perl -e 'alarm 600; exec @ARGV' cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture an_ai_app_starts
+        timeout-minutes: 20
+      - if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: shots
+          name: shots-${{ matrix.attempt }}
           path: shots
