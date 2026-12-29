@@ -11,11 +11,6 @@ ignore = true
 [advisories]
 # Tauri brings in unmaintained crates, and no other version of them is on offer.
 unmaintained = "workspace"
-ignore = [
-    # zbus 5 stops reading the D-Bus after a message it does not know. The fix is in zbus 6, which the Tauri plugins do
-    # not take yet. A program on the same desktop could stop the single instance check on Linux.
-    "RUSTSEC-2026-0724",
-]
 
 [bans]
 # Tauri brings in two versions of several crates.
