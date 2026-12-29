@@ -1410,8 +1410,19 @@ pub mod tests {
                 "Target.createTarget"
             };
             let params = json!({ "url": "about:blank", "background": background });
+            // A slow computer can be busy for more than a second after its window came to the front.
+            let asked = Instant::now();
+            let mut socket = loop {
+                match cdp(port) {
+                    Some(socket) => break socket,
+                    None if asked.elapsed() < START_LIMIT => sleep(STEP),
+                    None => panic!("{label}: the browser does not answer"),
+                }
+            };
+            println!("{label}: connected after {:?}", asked.elapsed());
+            socket.get_ref().set_read_timeout(Some(STOP_LIMIT)).unwrap();
             assert!(
-                ask(&mut cdp(port).unwrap(), "Target.createTarget", params).is_some(),
+                ask(&mut socket, "Target.createTarget", params).is_some(),
                 "{label} failed"
             );
             sleep(Duration::from_secs(2));
